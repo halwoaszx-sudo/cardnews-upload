@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# 사용법: post.sh check  (게시 없이 점검)
+#         post.sh post   (다음 세트 1개 게시)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+MODE="${1:-check}"
+IG_ID="17841412083200989"
+IG_USER="inthegym__official"
+QUEUE=data/queue.json
+POSTED=data/posted.json
+WAIT="${POLL_SECONDS:-60}"
+
+PAUSED=data/paused.txt
+# 인스타가 게시를 거부하면 예약 게시를 멈춥니다. 수동 post가 성공하면 풀립니다.
+halt() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" > "$PAUSED"; die "$* 예약 게시를 멈춥니다."; }
+die() { echo "중단: $*" >&2; exit 1; }
+[ -n "${IG_TOKEN:-}" ] || die "토큰이 없습니다. 저장소 Secrets에 IG_TOKEN_INTHEGYM을 넣어주세요."
+[ -n "${IMAGE_BASE:-}" ] || die "IMAGE_BASE가 없습니다."
+
+if [ "${SCHEDULED:-false}" = "true" ] && [ -f "$PAUSED" ]; then
+  echo "멈춤 상태라 게시하지 않습니다: $(cat "$PAUSED")"; exit 0
+fi
+
+# 토큰 종류에 따라 주소가 다릅니다.
+case "$IG_TOKEN" in
+  EAA*) HOST="https://graph.facebook.com" ;;
+  *)    HOST="https://graph.instagram.com" ;;
+esac
+API="${API_BASE:-$HOST}/v27.0"
+
+# 응답에 error가 있으면 메시지만 출력하고 실패합니다.
+call() {
+  local out
+  out=$(curl -sS --max-time 60 "$@" --data-urlencode "access_token=$IG_TOKEN") || return 1
+  if ! jq -e 'type=="object" and (has("error")|not)' >/dev/null 2>&1 <<<"$out"; then
+    echo "API 오류: $(jq -r '.error | "\(.message) (code \(.code))"' 2>/dev/null <<<"$out" || echo '알 수 없는 응답')" >&2
+    return 1
+  fi
+  printf '%s' "$out"
+}
+
+# 1. 토큰이 정말 인더짐 계정 것인지 확인
+me=$(call -G "$API/$IG_ID" --data-urlencode "fields=username") || die "계정을 조회하지 못했습니다."
+name=$(jq -r '.username // ""' <<<"$me")
+[ "$name" = "$IG_USER" ] || die "다른 계정입니다: $name"
+echo "계정 확인: @$name"
+
+# 2. 피드 전체 캡션을 읽어 중복을 막음. 읽지 못하면 게시하지 않음
+FEED=$(mktemp); trap 'rm -f "$FEED"' EXIT
+after=""; pages=0
+while :; do
+  if [ -n "$after" ]; then
+    page=$(call -G "$API/$IG_ID/media" --data-urlencode "fields=caption" --data-urlencode "limit=50" --data-urlencode "after=$after") || die "피드를 읽지 못했습니다."
+  else
+    page=$(call -G "$API/$IG_ID/media" --data-urlencode "fields=caption" --data-urlencode "limit=50") || die "피드를 읽지 못했습니다."
+  fi
+  jq -r '.data[] | .caption // ""' <<<"$page" >> "$FEED"
+  pages=$((pages + 1))
+  jq -e '.paging.next' >/dev/null <<<"$page" || break
+  after=$(jq -r '.paging.cursors.after // ""' <<<"$page")
+  [ -n "$after" ] || break
+  [ "$pages" -lt 100 ] || die "피드가 너무 깁니다."
+done
+on_feed() { grep -qF "‘${1}’" "$FEED"; }
+
+# 3. 다음 세트 고르기
+next_id=""; next_name=""; left=0; dup=0
+while IFS=$'\t' read -r id nm; do
+  if on_feed "$nm"; then dup=$((dup + 1)); continue; fi
+  left=$((left + 1))
+  if [ -z "$next_id" ]; then next_id="$id"; next_name="$nm"; fi
+done < <(jq -r --slurpfile p "$POSTED" '($p[0] | map(.id)) as $done | .[] | select(.id as $i | $done | index($i) | not) | [.id, .name] | @tsv' "$QUEUE")
+
+echo "남은 세트: ${left}개 (피드에 이미 있어 건너뜀: ${dup}개)"
+if [ -z "$next_id" ]; then echo "올릴 세트가 없습니다."; exit 0; fi
+echo "다음 세트: $next_id $next_name"
+
+dir="posts/$next_id"
+[ -s "$dir/caption.txt" ] || die "캡션이 없습니다: $dir"
+for n in 1 2 3 4 5 6 7; do
+  curl -fsS --max-time 60 -o /dev/null "$IMAGE_BASE/$dir/$n.jpg" || die "이미지 주소가 열리지 않습니다: $dir/$n.jpg"
+done
+echo "이미지 7장 공개 주소 확인"
+
+if [ "$MODE" != "post" ]; then
+  found=0; total=0
+  while IFS= read -r nm; do total=$((total + 1)); if on_feed "$nm"; then found=$((found + 1)); fi; done < <(jq -r '.[]' data/already_on_feed.json)
+  echo "중복 판별 시험: 이미 올라간 ${total}개 중 ${found}개를 찾음"
+  [ "$found" -eq "$total" ] || echo "주의: 일부를 찾지 못했습니다. 자동 게시를 켜기 전에 확인하세요."
+  echo "점검만 했습니다. 게시하지 않았습니다."
+  exit 0
+fi
+
+# 4. 게시
+children=""
+for n in 1 2 3 4 5 6 7; do
+  r=$(call -X POST "$API/$IG_ID/media" --data-urlencode "image_url=$IMAGE_BASE/$dir/$n.jpg" --data-urlencode "is_carousel_item=true") || halt "${n}번 이미지 등록 실패"
+  children="$children${children:+,}$(jq -er '.id' <<<"$r")"
+done
+r=$(call -X POST "$API/$IG_ID/media" --data-urlencode "media_type=CAROUSEL" --data-urlencode "children=$children" --data-urlencode "caption@$dir/caption.txt") || halt "게시물 준비 실패"
+box=$(jq -er '.id' <<<"$r")
+
+state=""
+for _ in 1 2 3 4 5 6; do
+  r=$(call -G "$API/$box" --data-urlencode "fields=status_code") || die "상태 확인 실패"
+  state=$(jq -r '.status_code // ""' <<<"$r")
+  case "$state" in
+    FINISHED) break ;;
+    ERROR|EXPIRED) halt "인스타가 게시물을 처리하지 못했습니다: $state" ;;
+  esac
+  sleep "$WAIT"
+done
+[ "$state" = "FINISHED" ] || die "처리 시간이 너무 깁니다: $state"
+
+r=$(call -X POST "$API/$IG_ID/media_publish" --data-urlencode "creation_id=$box") || halt "게시 실패. 다시 실행하면 피드를 먼저 확인합니다."
+media=$(jq -er '.id' <<<"$r")
+
+tmp=$(mktemp)
+jq --arg id "$next_id" --arg name "$next_name" --arg media "$media" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + [{id:$id,name:$name,media_id:$media,posted_at:$at}]' "$POSTED" > "$tmp"
+mv "$tmp" "$POSTED"
+rm -f "$PAUSED"
+echo "게시 완료: $next_id $next_name"

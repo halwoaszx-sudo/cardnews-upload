@@ -1,0 +1,52 @@
+name: 인더짐 인스타 업로드
+
+on:
+  # 한국 시간 09:07부터 23:22까지 45분 간격 (하루 20번, 1개씩)
+  schedule:
+    - cron: "7 0,3,6,9,12 * * *"
+    - cron: "52 0,3,6,9,12 * * *"
+    - cron: "37 1,4,7,10,13 * * *"
+    - cron: "22 2,5,8,11,14 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check = 게시 없이 점검 / post = 1개 게시"
+        type: choice
+        options: [check, post]
+        default: check
+
+permissions:
+  contents: write
+
+concurrency:
+  group: instagram-post
+  cancel-in-progress: false
+
+jobs:
+  run:
+    # 예약 실행은 Variables의 AUTO_POST가 true일 때만 동작
+    if: github.event_name == 'workflow_dispatch' || vars.AUTO_POST == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 실행
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN_INTHEGYM }}
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
+          MODE: ${{ github.event_name == 'schedule' && 'post' || inputs.mode }}
+        run: |
+          export IMAGE_BASE="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/$(git rev-parse HEAD)"
+          bash scripts/post.sh "$MODE"
+      - name: 올린 기록 저장
+        if: always()
+        run: |
+          git add -A data
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "게시 기록 추가"
+          git pull --rebase origin main
+          git push origin HEAD:main
