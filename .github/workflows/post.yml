@@ -33,8 +33,8 @@ concurrency:
 
 jobs:
   run:
-    # 예약 실행은 Variables의 AUTO_POST가 true일 때만 동작
-    if: github.event_name != 'schedule' || vars.AUTO_POST == 'true'
+    # 예약 실행을 끄려면 Settings > Variables에 AUTO_POST = false 를 추가
+    if: github.event_name != 'schedule' || vars.AUTO_POST != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:

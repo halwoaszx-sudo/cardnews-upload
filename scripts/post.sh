@@ -12,14 +12,16 @@ POSTED=data/posted.json
 WAIT="${POLL_SECONDS:-60}"
 
 PAUSED=data/paused.txt
-# 인스타가 게시를 거부하면 예약 게시를 멈춥니다. 수동 post가 성공하면 풀립니다.
-halt() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" > "$PAUSED"; die "$* 예약 게시를 멈춥니다."; }
+# 인스타가 게시를 거부하면 예약 게시를 하루 멈춥니다. 다음 게시가 성공하면 풀립니다.
+halt() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" > "$PAUSED"; die "$* 예약 게시를 하루 멈춥니다."; }
 die() { echo "중단: $*" >&2; exit 1; }
 [ -n "${IG_TOKEN:-}" ] || die "토큰이 없습니다. 저장소 Secrets에 IG_TOKEN_INTHEGYM을 넣어주세요."
 [ -n "${IMAGE_BASE:-}" ] || die "IMAGE_BASE가 없습니다."
 
 if [ "${SCHEDULED:-false}" = "true" ] && [ -f "$PAUSED" ]; then
-  echo "멈춤 상태라 게시하지 않습니다: $(cat "$PAUSED")"; exit 0
+  since=$(jq -Rrn '[inputs][0] | split(" ")[0] | fromdate | (now - .) | floor' "$PAUSED")
+  if [ "$since" -lt 86400 ]; then echo "멈춤 상태라 게시하지 않습니다: $(cat "$PAUSED")"; exit 0; fi
+  echo "멈춘 지 하루가 지나 다시 시도합니다."
 fi
 
 # 예약 게시는 한국 날짜 기준 하루 20개까지만
@@ -88,10 +90,12 @@ echo "다음 세트: $next_id $next_name"
 
 dir="posts/$next_id"
 [ -s "$dir/caption.txt" ] || die "캡션이 없습니다: $dir"
-for n in 1 2 3 4 5 6 7; do
+cards=0; while [ -s "$dir/$((cards + 1)).jpg" ]; do cards=$((cards + 1)); done
+[ "$cards" -ge 2 ] && [ "$cards" -le 10 ] || die "이미지 수가 맞지 않습니다: $dir ${cards}장"
+for n in $(seq 1 "$cards"); do
   curl -fsS --max-time 60 -o /dev/null "$IMAGE_BASE/$dir/$n.jpg" || die "이미지 주소가 열리지 않습니다: $dir/$n.jpg"
 done
-echo "이미지 7장 공개 주소 확인"
+echo "이미지 ${cards}장 공개 주소 확인"
 
 if [ "$MODE" != "post" ]; then
   echo "--- 피드 전체 $(wc -l < "$LIST" | tr -d ' ')개"; cat "$LIST"; echo "---"
@@ -105,7 +109,7 @@ fi
 
 # 4. 게시
 children=""
-for n in 1 2 3 4 5 6 7; do
+for n in $(seq 1 "$cards"); do
   r=$(call -X POST "$API/$IG_ID/media" --data-urlencode "image_url=$IMAGE_BASE/$dir/$n.jpg" --data-urlencode "is_carousel_item=true") || halt "${n}번 이미지 등록 실패"
   children="$children${children:+,}$(jq -er '.id' <<<"$r")"
 done
@@ -126,9 +130,10 @@ done
 
 r=$(call -X POST "$API/$IG_ID/media_publish" --data-urlencode "creation_id=$box") || halt "게시 실패. 다시 실행하면 피드를 먼저 확인합니다."
 media=$(jq -er '.id' <<<"$r")
+link=$(call -G "$API/$media" --data-urlencode "fields=permalink" | jq -r '.permalink // ""') || link=""
 
 tmp=$(mktemp)
-jq --arg id "$next_id" --arg name "$next_name" --arg media "$media" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + [{id:$id,name:$name,media_id:$media,posted_at:$at}]' "$POSTED" > "$tmp"
+jq --arg id "$next_id" --arg name "$next_name" --arg media "$media" --arg link "$link" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + [{id:$id,name:$name,media_id:$media,link:$link,posted_at:$at}]' "$POSTED" > "$tmp"
 mv "$tmp" "$POSTED"
 rm -f "$PAUSED"
-echo "게시 완료: $next_id $next_name"
+echo "게시 완료: $next_id $next_name $link"
