@@ -7,6 +7,10 @@ on:
     - cron: "52 0,3,6,9,12 * * *"
     - cron: "37 1,4,7,10,13 * * *"
     - cron: "22 2,5,8,11,14 * * *"
+  # data/run-now.txt 첫 칸의 숫자만큼 바로 게시 (예: "20 2026-12-16")
+  push:
+    branches: [main]
+    paths: ["data/run-now.txt"]
   workflow_dispatch:
     inputs:
       mode:
@@ -30,7 +34,7 @@ concurrency:
 jobs:
   run:
     # 예약 실행은 Variables의 AUTO_POST가 true일 때만 동작
-    if: github.event_name == 'workflow_dispatch' || vars.AUTO_POST == 'true'
+    if: github.event_name != 'schedule' || vars.AUTO_POST == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -41,23 +45,37 @@ jobs:
         env:
           IG_TOKEN: ${{ secrets.IG_TOKEN_INTHEGYM }}
           SCHEDULED: ${{ github.event_name == 'schedule' }}
-          MODE: ${{ github.event_name == 'schedule' && 'post' || inputs.mode }}
+          EVENT: ${{ github.event_name }}
+          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'post' }}
           COUNT: ${{ inputs.count || '1' }}
         run: |
           export IMAGE_BASE="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/$(git rev-parse HEAD)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # 한 개 올릴 때마다 기록을 저장해 중간에 멈춰도 다시 올리지 않게 함
+          save() {
+            git add -A data
+            git diff --cached --quiet && return 0
+            git commit -q -m "게시 기록 추가" && git pull -q --rebase origin main && git push -q origin HEAD:main
+          }
+          if [ "$EVENT" = "push" ]; then COUNT=$(awk 'NR==1{print $1}' data/run-now.txt); fi
           [ "$MODE" = "post" ] || COUNT=1
+          case "$COUNT" in [1-9]|1[0-9]|20) ;; *) echo "개수는 1~20만 됩니다: $COUNT"; exit 1 ;; esac
           for i in $(seq 1 "$COUNT"); do
             [ "$i" -eq 1 ] || sleep 60
             echo "[$i/$COUNT]"
             bash scripts/post.sh "$MODE"
+            save || echo "기록 저장은 마지막에 다시 시도합니다."
           done
       - name: 올린 기록 저장
         if: always()
         run: |
-          git add -A data
-          if git diff --cached --quiet; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "게시 기록 추가"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          git add -A data
+          git diff --cached --quiet || git commit -q -m "게시 기록 추가"
+          git fetch -q origin main
+          if [ -n "$(git log --oneline FETCH_HEAD..HEAD)" ]; then
+            git pull -q --rebase origin main
+            git push -q origin HEAD:main
+          fi
