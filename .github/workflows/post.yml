@@ -10,10 +10,15 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "check = 게시 없이 점검 / post = 1개 게시"
+        description: "check = 게시 없이 점검 / post = 게시"
         type: choice
         options: [check, post]
         default: check
+      count:
+        description: "post일 때 올릴 개수"
+        type: choice
+        options: ["1", "5", "10", "19", "20"]
+        default: "1"
 
 permissions:
   contents: write
@@ -27,7 +32,7 @@ jobs:
     # 예약 실행은 Variables의 AUTO_POST가 true일 때만 동작
     if: github.event_name == 'workflow_dispatch' || vars.AUTO_POST == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,9 +42,15 @@ jobs:
           IG_TOKEN: ${{ secrets.IG_TOKEN_INTHEGYM }}
           SCHEDULED: ${{ github.event_name == 'schedule' }}
           MODE: ${{ github.event_name == 'schedule' && 'post' || inputs.mode }}
+          COUNT: ${{ inputs.count || '1' }}
         run: |
           export IMAGE_BASE="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/$(git rev-parse HEAD)"
-          bash scripts/post.sh "$MODE"
+          [ "$MODE" = "post" ] || COUNT=1
+          for i in $(seq 1 "$COUNT"); do
+            [ "$i" -eq 1 ] || sleep 60
+            echo "[$i/$COUNT]"
+            bash scripts/post.sh "$MODE"
+          done
       - name: 올린 기록 저장
         if: always()
         run: |

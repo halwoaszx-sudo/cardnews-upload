@@ -22,6 +22,12 @@ if [ "${SCHEDULED:-false}" = "true" ] && [ -f "$PAUSED" ]; then
   echo "멈춤 상태라 게시하지 않습니다: $(cat "$PAUSED")"; exit 0
 fi
 
+# 예약 게시는 한국 날짜 기준 하루 20개까지만
+if [ "${SCHEDULED:-false}" = "true" ]; then
+  today=$(jq '(now + 32400 | todate[0:10]) as $d | map(select((.posted_at | fromdate) + 32400 | todate[0:10] == $d)) | length' "$POSTED")
+  if [ "$today" -ge 20 ]; then echo "오늘 ${today}개를 이미 올려서 쉽니다."; exit 0; fi
+fi
+
 # 토큰 종류에 따라 주소가 다릅니다.
 case "$IG_TOKEN" in
   EAA*) HOST="https://graph.facebook.com" ;;
@@ -47,7 +53,7 @@ name=$(jq -r '.username // ""' <<<"$me")
 echo "계정 확인: @$name"
 
 # 2. 피드 전체 캡션을 읽어 중복을 막음. 읽지 못하면 게시하지 않음
-FEED=$(mktemp); LIST=$(mktemp); trap 'rm -f "$FEED" "$LIST"' EXIT
+FEED=$(mktemp); LIST=$(mktemp); trap 'rm -f "$FEED" "$FEED.n" "$LIST"' EXIT
 after=""; pages=0
 while :; do
   if [ -n "$after" ]; then
@@ -63,7 +69,10 @@ while :; do
   [ -n "$after" ] || break
   [ "$pages" -lt 100 ] || die "피드가 너무 깁니다."
 done
-on_feed() { grep -qF "‘${1}’" "$FEED"; }
+# 따옴표 모양과 띄어쓰기가 달라도 같은 제품으로 봅니다.
+norm() { sed -e "s/[[:space:]]//g" -e "s/‘/'/g" -e "s/’/'/g"; }
+norm < "$FEED" > "$FEED.n"
+on_feed() { grep -qF "'$(printf '%s' "$1" | norm)'" "$FEED.n"; }
 
 # 3. 다음 세트 고르기
 next_id=""; next_name=""; left=0; dup=0
