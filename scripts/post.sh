@@ -47,15 +47,16 @@ name=$(jq -r '.username // ""' <<<"$me")
 echo "계정 확인: @$name"
 
 # 2. 피드 전체 캡션을 읽어 중복을 막음. 읽지 못하면 게시하지 않음
-FEED=$(mktemp); trap 'rm -f "$FEED"' EXIT
+FEED=$(mktemp); LIST=$(mktemp); trap 'rm -f "$FEED" "$LIST"' EXIT
 after=""; pages=0
 while :; do
   if [ -n "$after" ]; then
-    page=$(call -G "$API/$IG_ID/media" --data-urlencode "fields=caption" --data-urlencode "limit=50" --data-urlencode "after=$after") || die "피드를 읽지 못했습니다."
+    page=$(call -G "$API/$IG_ID/media" --data-urlencode "fields=caption,timestamp,permalink" --data-urlencode "limit=50" --data-urlencode "after=$after") || die "피드를 읽지 못했습니다."
   else
-    page=$(call -G "$API/$IG_ID/media" --data-urlencode "fields=caption" --data-urlencode "limit=50") || die "피드를 읽지 못했습니다."
+    page=$(call -G "$API/$IG_ID/media" --data-urlencode "fields=caption,timestamp,permalink" --data-urlencode "limit=50") || die "피드를 읽지 못했습니다."
   fi
   jq -r '.data[] | .caption // ""' <<<"$page" >> "$FEED"
+  jq -r '.data[] | "\((.timestamp // "")[0:10]) \(.permalink // "") \((.caption // "(캡션 없음)") | gsub("\\s+"; " ") | .[0:110])"' <<<"$page" >> "$LIST"
   pages=$((pages + 1))
   jq -e '.paging.next' >/dev/null <<<"$page" || break
   after=$(jq -r '.paging.cursors.after // ""' <<<"$page")
@@ -84,6 +85,7 @@ done
 echo "이미지 7장 공개 주소 확인"
 
 if [ "$MODE" != "post" ]; then
+  echo "--- 피드 전체 $(wc -l < "$LIST" | tr -d ' ')개"; cat "$LIST"; echo "---"
   found=0; total=0
   while IFS= read -r nm; do total=$((total + 1)); if on_feed "$nm"; then found=$((found + 1)); fi; done < <(jq -r '.[]' data/already_on_feed.json)
   echo "중복 판별 시험: 이미 올라간 ${total}개 중 ${found}개를 찾음"
