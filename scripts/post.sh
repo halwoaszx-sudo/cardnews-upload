@@ -80,11 +80,12 @@ on_feed() { grep -qF "'$(printf '%s' "$1" | norm)'" "$FEED.n"; }
 
 # 3. 다음 세트 고르기
 next_id=""; next_name=""; left=0; dup=0
-while IFS=$'\t' read -r id nm; do
-  if on_feed "$nm"; then dup=$((dup + 1)); continue; fi
+# repost가 true면 수정본이라 피드에 같은 제품이 있어도 올림
+while IFS=$'\t' read -r id again nm; do
+  if [ "$again" != "true" ] && on_feed "$nm"; then dup=$((dup + 1)); continue; fi
   left=$((left + 1))
   if [ -z "$next_id" ]; then next_id="$id"; next_name="$nm"; fi
-done < <(jq -r --slurpfile p "$POSTED" '($p[0] | map(.id)) as $done | .[] | select(.id as $i | $done | index($i) | not) | [.id, .name] | @tsv' "$QUEUE")
+done < <(jq -r --slurpfile p "$POSTED" '($p[0] | map(.id)) as $done | .[] | select(.id as $i | $done | index($i) | not) | [.id, (.repost // false), .name] | @tsv' "$QUEUE")
 
 echo "남은 세트: ${left}개 (피드에 이미 있어 건너뜀: ${dup}개)"
 if [ -z "$next_id" ]; then echo "올릴 세트가 없습니다."; exit 0; fi
