@@ -12,6 +12,8 @@ POSTED=data/posted.json
 WAIT="${POLL_SECONDS:-60}"
 
 PAUSED=data/paused.txt
+# data/hold.txt가 있으면 모든 게시를 멈춥니다. 다시 시작하려면 그 파일을 지웁니다.
+[ ! -f data/hold.txt ] || { echo "보류 중: $(cat data/hold.txt)"; exit 1; }
 # 인스타가 게시를 거부하면 예약 게시를 하루 멈춥니다. 다음 게시가 성공하면 풀립니다.
 halt() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" > "$PAUSED"; die "$* 예약 게시를 하루 멈춥니다."; }
 die() { echo "중단: $*" >&2; exit 1; }
