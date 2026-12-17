@@ -1,7 +1,7 @@
 name: 인더짐 인스타 업로드
 
 on:
-  # 한국 시간 09:07부터 23:22까지 45분 간격 (하루 20번, 1개씩)
+  # 한국 시간 09:07부터 23:22까지 45분 간격으로 확인하고, 밀린 만큼 올림 (하루 20개)
   schedule:
     - cron: "7 0,3,6,9,12 * * *"
     - cron: "52 0,3,6,9,12 * * *"
@@ -59,6 +59,10 @@ jobs:
             git commit -q -m "게시 기록 추가" && git pull -q --rebase origin main && git push -q origin HEAD:main
           }
           if [ "$EVENT" = "push" ]; then COUNT=$(awk 'NR==1{print $1}' data/run-now.txt); fi
+          if [ "$EVENT" = "schedule" ]; then
+            COUNT=$(bash scripts/due.sh)
+            if [ "$COUNT" -eq 0 ]; then echo "지금 올릴 차례가 아닙니다."; exit 0; fi
+          fi
           [ "$MODE" = "post" ] || COUNT=1
           case "$COUNT" in [1-9]|1[0-9]|20) ;; *) echo "개수는 1~20만 됩니다: $COUNT"; exit 1 ;; esac
           for i in $(seq 1 "$COUNT"); do
