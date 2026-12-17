@@ -15,7 +15,8 @@ PAUSED=data/paused.txt
 # data/hold.txt가 있으면 모든 게시를 멈춥니다. 다시 시작하려면 그 파일을 지웁니다.
 [ ! -f data/hold.txt ] || { echo "보류 중: $(cat data/hold.txt)"; exit 1; }
 # 인스타가 게시를 거부하면 예약 게시를 하루 멈춥니다. 다음 게시가 성공하면 풀립니다.
-halt() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" > "$PAUSED"; die "$* 예약 게시를 하루 멈춥니다."; }
+ERRF=$(mktemp)
+halt() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $* $(tail -1 "$ERRF" 2>/dev/null)" > "$PAUSED"; die "$* 예약 게시를 하루 멈춥니다."; }
 die() { echo "중단: $*" >&2; exit 1; }
 [ -n "${IG_TOKEN:-}" ] || die "토큰이 없습니다. 저장소 Secrets에 IG_TOKEN_INTHEGYM을 넣어주세요."
 [ -n "${IMAGE_BASE:-}" ] || die "IMAGE_BASE가 없습니다."
@@ -45,6 +46,8 @@ call() {
   out=$(curl -sS --max-time 60 "$@" --data-urlencode "access_token=$IG_TOKEN") || return 1
   if ! jq -e 'type=="object" and (has("error")|not)' >/dev/null 2>&1 <<<"$out"; then
     echo "API 오류: $(jq -r '.error | "\(.message) (code \(.code))"' 2>/dev/null <<<"$out" || echo '알 수 없는 응답')" >&2
+    # 이유를 기록에 남김 (토큰처럼 보이는 글자는 가림)
+    jq -r '.error | "[\(.message) / \(.error_user_msg // "") / code \(.code) sub \(.error_subcode // "")]"' 2>/dev/null <<<"$out" | tr '\n' ' ' | sed -E 's/(EAA|IG)[A-Za-z0-9]{20,}/***/g' > "$ERRF" || true
     return 1
   fi
   printf '%s' "$out"
@@ -111,6 +114,12 @@ if [ "$MODE" != "post" ]; then
 fi
 
 # 4. 게시
+# 인스타 하루 게시 한도를 먼저 확인하고, 다 썼으면 시도하지 않음
+if lim=$(call -G "$API/$IG_ID/content_publishing_limit" --data-urlencode "fields=quota_usage,config" 2>/dev/null); then
+  used=$(jq -r '.data[0].quota_usage // 0' <<<"$lim"); total=$(jq -r '.data[0].config.quota_total // 0' <<<"$lim")
+  echo "인스타 24시간 한도: ${used}/${total}"
+  if [ "$total" -gt 0 ] && [ "$used" -ge "$total" ]; then : > "$ERRF"; halt "인스타 24시간 한도를 다 썼습니다 (${used}/${total})."; fi
+fi
 children=""
 for n in $(seq 1 "$cards"); do
   r=$(call -X POST "$API/$IG_ID/media" --data-urlencode "image_url=$IMAGE_BASE/$dir/$n.jpg" --data-urlencode "is_carousel_item=true") || halt "${n}번 이미지 등록 실패"
