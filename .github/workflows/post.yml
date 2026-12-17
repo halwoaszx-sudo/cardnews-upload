@@ -65,7 +65,7 @@ jobs:
             if [ "$COUNT" -eq 0 ]; then echo "지금 올릴 차례가 아닙니다."; exit 0; fi
           fi
           [ "$MODE" = "post" ] || COUNT=1
-          case "$COUNT" in [1-9]|1[0-9]|20) ;; *) echo "개수는 1~20만 됩니다: $COUNT"; exit 1 ;; esac
+          case "$COUNT" in [1-9]|[12][0-9]|30) ;; *) echo "개수는 1~30만 됩니다: $COUNT"; exit 1 ;; esac
           for i in $(seq 1 "$COUNT"); do
             [ "$i" -eq 1 ] || sleep 60
             echo "[$i/$COUNT]"

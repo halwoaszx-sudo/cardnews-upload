@@ -40,7 +40,7 @@ dirs.sort_by(&:first).each do |rel, path|
   text = nfc(File.read(File.join(path, 'caption.md')))
   next if File.basename(rel).start_with?('youth-') || text.include?('@broken') || !text.include?("@#{ACCOUNT}")
   skip = ->(why) { puts "건너뜀: #{rel} (#{why})" }
-  cards = (1..10).map { |n| File.join(path, format('card_%02d.png', n)) }.take_while { |f| File.file?(f) }
+  cards = (1..10).map { |n| %w[png jpg jpeg].map { |e| File.join(path, format('card_%02d.%s', n, e)) }.find { |f| File.file?(f) } }.take_while { |f| f }
   files = cards + [File.join(path, 'caption.md')]
   if Time.now - files.map { |f| File.mtime(f) }.max < QUIET_SECONDS then skip.('아직 만드는 중'); next end
   if cards.size < 2 then skip.('이미지가 2장보다 적음'); next end
