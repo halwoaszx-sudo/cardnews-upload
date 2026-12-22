@@ -64,9 +64,9 @@ FEED=$(mktemp); LIST=$(mktemp); trap 'rm -f "$FEED" "$FEED.n" "$LIST"' EXIT
 after=""; pages=0
 while :; do
   if [ -n "$after" ]; then
-    page=$(call -G "$API/$IG_ID/media" --data-urlencode "fields=caption,timestamp,permalink" --data-urlencode "limit=50" --data-urlencode "after=$after") || die "피드를 읽지 못했습니다."
+    page=$(call -G "$API/$IG_ID/media" --data-urlencode "fields=caption,timestamp,permalink" --data-urlencode "limit=25" --data-urlencode "after=$after") || die "피드를 읽지 못했습니다."
   else
-    page=$(call -G "$API/$IG_ID/media" --data-urlencode "fields=caption,timestamp,permalink" --data-urlencode "limit=50") || die "피드를 읽지 못했습니다."
+    page=$(call -G "$API/$IG_ID/media" --data-urlencode "fields=caption,timestamp,permalink" --data-urlencode "limit=25") || die "피드를 읽지 못했습니다."
   fi
   jq -r '.data[] | .caption // ""' <<<"$page" >> "$FEED"
   jq -r '.data[] | "\((.timestamp // "")[0:10]) \(.permalink // "") \((.caption // "(캡션 없음)") | gsub("\\s+"; " ") | .[0:110])"' <<<"$page" >> "$LIST"
