@@ -29,10 +29,10 @@ if [ "${SCHEDULED:-false}" = "true" ] && [ -f "$PAUSED" ]; then
   echo "쉬는 시간이 지나 다시 시도합니다."
 fi
 
-# 예약 게시는 최근 24시간 동안 58개까지만 (인스타가 60개쯤에서 거부함)
+# 예약 게시는 최근 24시간 등록 수가 400개를 넘지 않게 함 (7장짜리 약 50세트, scripts/used.sh 참고)
 if [ "${SCHEDULED:-false}" = "true" ]; then
-  today=$(jq '(now - 86400) as $s | map(select((.posted_at | fromdate) > $s)) | length' "$POSTED")
-  if [ "$today" -ge 58 ]; then echo "최근 24시간에 ${today}개를 올려서 쉽니다."; exit 0; fi
+  used24=$(bash scripts/used.sh)
+  if [ "$used24" -gt 392 ]; then echo "최근 24시간 등록 수가 ${used24}개라 쉽니다."; exit 0; fi
 fi
 
 # 토큰 종류에 따라 주소가 다릅니다.
