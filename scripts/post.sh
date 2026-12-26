@@ -23,14 +23,16 @@ die() { echo "중단: $*" >&2; exit 1; }
 
 if [ "${SCHEDULED:-false}" = "true" ] && [ -f "$PAUSED" ]; then
   since=$(jq -Rrn '[inputs][0] | split(" ")[0] | fromdate | (now - .) | floor' "$PAUSED")
-  if [ "$since" -lt 86400 ]; then echo "멈춤 상태라 게시하지 않습니다: $(cat "$PAUSED")"; exit 0; fi
-  echo "멈춘 지 하루가 지나 다시 시도합니다."
+  # 하루 게시 한도(2207069)에 걸린 것이면 3시간 뒤, 그 밖의 거부는 하루 뒤 다시 시도
+  rest=86400; if grep -q 2207069 "$PAUSED"; then rest=10800; fi
+  if [ "$since" -lt "$rest" ]; then echo "멈춤 상태라 게시하지 않습니다: $(cat "$PAUSED")"; exit 0; fi
+  echo "쉬는 시간이 지나 다시 시도합니다."
 fi
 
-# 예약 게시는 한국 날짜 기준 하루 20개까지만
+# 예약 게시는 최근 24시간 동안 58개까지만 (인스타가 60개쯤에서 거부함)
 if [ "${SCHEDULED:-false}" = "true" ]; then
-  today=$(jq '(now + 32400 | todate[0:10]) as $d | map(select((.posted_at | fromdate) + 32400 | todate[0:10] == $d)) | length' "$POSTED")
-  if [ "$today" -ge 20 ]; then echo "오늘 ${today}개를 이미 올려서 쉽니다."; exit 0; fi
+  today=$(jq '(now - 86400) as $s | map(select((.posted_at | fromdate) > $s)) | length' "$POSTED")
+  if [ "$today" -ge 58 ]; then echo "최근 24시간에 ${today}개를 올려서 쉽니다."; exit 0; fi
 fi
 
 # 토큰 종류에 따라 주소가 다릅니다.

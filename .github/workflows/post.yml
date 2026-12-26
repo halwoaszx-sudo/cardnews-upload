@@ -69,6 +69,8 @@ jobs:
           for i in $(seq 1 "$COUNT"); do
             [ "$i" -eq 1 ] || sleep 60
             echo "[$i/$COUNT]"
+            # 도중에 새 세트가 추가돼도 사진 주소가 열리도록 깃허브의 최신 커밋을 씀
+            export IMAGE_BASE="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/$(git rev-parse origin/main 2>/dev/null || git rev-parse HEAD)"
             bash scripts/post.sh "$MODE"
             save || echo "기록 저장은 마지막에 다시 시도합니다."
           done
